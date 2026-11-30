@@ -1,0 +1,18 @@
+# Telegram bot (async, v20+ API)
+python-telegram-bot>=21.0,<23
+# Mouse and keyboard control
+pyautogui>=0.9.54
+# Clipboard, used to type non-English characters
+pyperclip>=1.9.0
+# Fast screenshots
+mss>=9.0.1
+# Image resizing / encoding
+Pillow>=11.0.0
+# Google Gemini (free tier) SDK
+google-genai>=1.0.0
+# Live screen web server (Telegram Mini App)
+aiohttp>=3.9
+# Reads the .env file
+python-dotenv>=1.0.1
+# Linux only: D-Bus client for screenshots on Wayland desktops
+jeepney>=0.8.0; sys_platform == "linux"

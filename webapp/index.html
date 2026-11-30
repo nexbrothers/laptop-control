@@ -1,0 +1,423 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>PhonePilot Live</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+  :root {
+    --bg: var(--tg-theme-bg-color, #101214);
+    --panel: var(--tg-theme-secondary-bg-color, #1b1e22);
+    --text: var(--tg-theme-text-color, #f2f3f5);
+    --muted: var(--tg-theme-hint-color, #8b9098);
+    --accent: var(--tg-theme-button-color, #2f80ed);
+    --accent-text: var(--tg-theme-button-text-color, #ffffff);
+    --danger: #e5484d;
+    --ok: #30a46c;
+    --key: color-mix(in srgb, var(--panel) 70%, var(--text) 12%);
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font: 15px/1.3 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; overflow: hidden; }
+  body { display: flex; flex-direction: column; height: var(--tg-viewport-stable-height, 100vh); }
+
+  header { display: flex; align-items: center; gap: 10px; background: var(--panel); min-height: 44px;
+    /* in Telegram full-screen mode, stay below the phone's status bar and Telegram's own buttons */
+    padding: calc(8px + var(--tg-safe-area-inset-top, 0px) + var(--tg-content-safe-area-inset-top, 0px)) 12px 8px; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); flex: none; }
+  .dot.live { background: var(--ok); }
+  .dot.bad { background: var(--danger); }
+  #status { flex: 1; font-size: 14px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .chip { border: 0; border-radius: 8px; padding: 6px 10px; font: 600 13px/1 inherit; background: var(--key); color: var(--text); }
+
+  #ai { display: none; align-items: center; gap: 10px; padding: 8px 12px; background: color-mix(in srgb, var(--accent) 22%, var(--panel)); font-size: 14px; }
+  #ai.on { display: flex; }
+  #aiText { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #stopBtn { background: var(--danger); color: #fff; }
+
+  #viewport { position: relative; flex: 1; overflow: hidden; touch-action: none; background: #000; }
+  #stage { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; transform-origin: 0 0; will-change: transform; }
+  #screen { max-width: 100%; max-height: 100%; user-select: none; -webkit-user-drag: none; pointer-events: none; image-rendering: auto; }
+  #placeholder { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; padding: 24px; color: var(--muted); }
+  .ripple { position: absolute; width: 34px; height: 34px; margin: -17px 0 0 -17px; border-radius: 50%; border: 2px solid var(--accent);
+    pointer-events: none; animation: ripple .45s ease-out forwards; }
+  .ripple.right { border-color: #f5a623; }
+  @keyframes ripple { from { transform: scale(.4); opacity: 1; } to { transform: scale(1.4); opacity: 0; } }
+  #zoomReset { position: absolute; right: 10px; top: 10px; display: none; }
+  #zoomReset.on { display: block; }
+  #hint { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); background: rgba(0,0,0,.72); color: #fff;
+    padding: 8px 12px; border-radius: 10px; font-size: 13px; text-align: center; white-space: nowrap; pointer-events: none; transition: opacity .4s; }
+
+  #keys { display: flex; gap: 6px; padding: 8px 10px 4px; overflow-x: auto; background: var(--panel); scrollbar-width: none; }
+  #keys::-webkit-scrollbar { display: none; }
+  .key { flex: none; min-width: 44px; height: 38px; padding: 0 10px; border: 0; border-radius: 8px; background: var(--key); color: var(--text);
+    font: 600 14px/1 inherit; }
+  .key:active, .chip:active { filter: brightness(1.3); }
+  #typeRow { display: flex; gap: 8px; padding: 6px 10px calc(8px + env(safe-area-inset-bottom)); background: var(--panel); }
+  #typeBox { flex: 1; min-width: 0; height: 40px; border: 0; border-radius: 10px; padding: 0 12px; background: var(--bg); color: var(--text); font: 16px inherit; }
+  #sendBtn { height: 40px; padding: 0 14px; border: 0; border-radius: 10px; background: var(--accent); color: var(--accent-text); font: 600 15px inherit; }
+  body.busy #keys, body.busy #typeRow { opacity: .45; }
+
+  #modeBtn { height: 40px; min-width: 44px; border: 0; border-radius: 10px; background: var(--key); color: var(--text); font: 600 17px inherit; }
+  #aiLog { display: none; flex-direction: column; gap: 2px; padding: 6px 12px; background: color-mix(in srgb, var(--accent) 10%, var(--panel));
+    font-size: 13px; color: var(--text); }
+  #aiLog.on { display: flex; }
+  #aiLog div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #aiLog div:not(:last-child) { color: var(--muted); }
+  #modal { position: fixed; inset: 0; display: none; align-items: flex-end; justify-content: center; background: rgba(0,0,0,.55); z-index: 10; }
+  #modal.on { display: flex; }
+  .sheet { width: 100%; max-width: 520px; background: var(--panel); border-radius: 16px 16px 0 0; padding: 18px 16px calc(16px + env(safe-area-inset-bottom)); }
+  #modalText { white-space: pre-wrap; word-break: break-word; font-size: 15px; max-height: 45vh; overflow-y: auto; margin-bottom: 16px; }
+  .sheet .row { display: flex; gap: 10px; }
+  .sheet button { flex: 1; height: 46px; border: 0; border-radius: 12px; font: 600 16px inherit; }
+  #denyBtn { background: var(--key); color: var(--text); }
+  #allowBtn { background: var(--ok); color: #fff; }
+  #toast { position: fixed; left: 50%; top: 56px; transform: translateX(-50%); max-width: 90%; background: rgba(20,20,20,.92); color: #fff;
+    padding: 9px 14px; border-radius: 10px; font-size: 14px; opacity: 0; transition: opacity .25s; pointer-events: none; z-index: 5; }
+  #toast.on { opacity: 1; }
+</style>
+</head>
+<body>
+  <header>
+    <span class="dot" id="dot"></span>
+    <span id="status">Connecting…</span>
+    <button class="chip" id="fullBtn" aria-label="Full screen" hidden>⛶</button>
+    <button class="chip" id="qualityBtn" aria-label="Picture quality">HD</button>
+  </header>
+  <div id="ai"><span id="aiText">🤖 AI is working…</span><button class="chip" id="stopBtn">Stop</button></div>
+  <div id="aiLog"></div>
+
+  <div id="viewport">
+    <div id="stage"><img id="screen" alt=""></div>
+    <div id="placeholder">Connecting to your laptop…</div>
+    <button class="chip" id="zoomReset">1×</button>
+    <div id="hint">Tap = click · Hold = right-click · Drag = scroll · Pinch = zoom<br>Tip: ⛶ then turn your phone sideways</div>
+  </div>
+
+  <div id="keys"></div>
+  <div id="typeRow">
+    <button id="modeBtn" aria-label="Typing mode">⌨️</button>
+    <input id="typeBox" type="text" placeholder="Type on laptop…" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="send">
+    <button id="sendBtn">Type</button>
+  </div>
+  <div id="toast"></div>
+  <div id="modal"><div class="sheet">
+    <div id="modalText"></div>
+    <div class="row"><button id="denyBtn">❌ Deny</button><button id="allowBtn">✅ Allow</button></div>
+  </div></div>
+
+<script>
+(() => {
+  "use strict";
+  const tg = window.Telegram && window.Telegram.WebApp;
+  if (tg) {
+    tg.ready();
+    tg.expand();
+    if (tg.disableVerticalSwipes) tg.disableVerticalSwipes();   // dragging must scroll the laptop, not close the app
+    if (tg.enableClosingConfirmation) tg.enableClosingConfirmation();
+  }
+  const $ = (id) => document.getElementById(id);
+  const img = $("screen"), stage = $("stage"), viewport = $("viewport");
+
+  // ---------------------------------------------------------------- helpers
+  function haptic(kind) { try { tg && tg.HapticFeedback.impactOccurred(kind || "light"); } catch (e) {} }
+  let toastTimer;
+  function toast(text) {
+    const t = $("toast"); t.textContent = text; t.classList.add("on");
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("on"), 2600);
+  }
+  function store(key, value) { try { value === undefined ? (value = localStorage.getItem(key)) : localStorage.setItem(key, value); } catch (e) { value = null; } return value; }
+  function setStatus(text, state) { $("status").textContent = text; $("dot").className = "dot " + (state || ""); }
+
+  // ------------------------------------------------------------- connection
+  let ws, retry = 0, frameUrl = null, frames = [], fatal = false;
+  function send(obj) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)); }
+
+  function connect() {
+    const url = (location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws";
+    ws = new WebSocket(url);
+    ws.binaryType = "blob";
+    ws.onopen = () => {
+      retry = 0;
+      send({ type: "auth", initData: (tg && tg.initData) || "" });
+      send({ type: "quality", level: quality });
+      setStatus("Live", "live");
+    };
+    ws.onmessage = (ev) => {
+      if (ev.data instanceof Blob) return showFrame(ev.data);
+      let msg; try { msg = JSON.parse(ev.data); } catch (e) { return; }
+      if (msg.type === "status") showAi(msg.ai);
+      else if (msg.type === "toast") toast(msg.text);
+      else if (msg.type === "ai_msg") addAiLog(msg.text);
+      else if (msg.type === "confirm") openConfirm(msg.id, msg.text);
+      else if (msg.type === "confirm_close") closeConfirm(msg.id);
+      else if (msg.type === "error") { fatal = true; $("placeholder").textContent = msg.text; $("placeholder").style.display = "flex"; }
+    };
+    ws.onclose = (ev) => {
+      if (ev.code === 4401) { fatal = true; setStatus("Not authorised", "bad"); return; }
+      if (ev.code === 4000) { setStatus("Opened on another device", "bad"); return; }
+      if (fatal) return;
+      setStatus(retry >= 3 ? "💤 Laptop offline? Retrying…" : "Reconnecting…", "bad");
+      setTimeout(connect, Math.min(8000, 500 * 2 ** retry++));
+    };
+  }
+
+  function showFrame(blob) {
+    const url = URL.createObjectURL(blob);
+    img.onload = () => {
+      if (frameUrl) URL.revokeObjectURL(frameUrl);
+      frameUrl = url;
+      $("placeholder").style.display = "none";
+      send({ type: "ack" });                         // ready for the next frame
+      const now = performance.now();
+      frames = frames.filter((t) => now - t < 3000); frames.push(now);
+      setStatus(`Live · ${(frames.length / 3).toFixed(1)} fps`, "live");
+    };
+    img.src = url;
+  }
+
+  // ------------------------------------------------- AI progress + approvals
+  const aiLines = []; let aiLogTimer, aiRunning = false;
+  function addAiLog(text) {
+    const first = String(text).split("\n")[0];
+    aiLines.push(first); while (aiLines.length > 3) aiLines.shift();
+    const log = $("aiLog"); log.replaceChildren(...aiLines.map((t) => { const d = document.createElement("div"); d.textContent = t; return d; }));
+    log.classList.add("on");
+    if (/^(🏁|❌|⏱️|🛑)/u.test(first)) { toast(first); haptic("medium"); }
+    clearTimeout(aiLogTimer);
+    aiLogTimer = setTimeout(() => { if (!aiRunning) log.classList.remove("on"); }, 10000);
+  }
+  let confirmId = null;
+  function openConfirm(id, text) {
+    confirmId = id; $("modalText").textContent = text; $("modal").classList.add("on");
+    try { tg && tg.HapticFeedback.notificationOccurred("warning"); } catch (e) {}
+  }
+  function closeConfirm(id) { if (id === undefined || id === confirmId) { confirmId = null; $("modal").classList.remove("on"); } }
+  function answerConfirm(allowed) {
+    if (confirmId) send({ type: "confirm_answer", id: confirmId, allowed });
+    haptic(allowed ? "medium" : "light"); closeConfirm();
+  }
+  $("allowBtn").onclick = () => answerConfirm(true);
+  $("denyBtn").onclick = () => answerConfirm(false);
+
+  function showAi(ai) {
+    aiRunning = !!ai;
+    document.body.classList.toggle("busy", !!ai);
+    $("ai").classList.toggle("on", !!ai);
+    if (ai) $("aiText").textContent = ai.step ? `🤖 Step ${ai.step}: ${ai.description}` : `🤖 ${ai.detail || "AI is working…"}`;
+  }
+
+  // ---------------------------------------------------------------- quality
+  const LEVELS = ["low", "medium", "high"], LABELS = { low: "SD", medium: "HD", high: "HD+" };
+  let quality = LEVELS.includes(store("quality")) ? store("quality") : "medium";
+  $("qualityBtn").textContent = LABELS[quality];
+  $("qualityBtn").onclick = () => {
+    quality = LEVELS[(LEVELS.indexOf(quality) + 1) % LEVELS.length];
+    $("qualityBtn").textContent = LABELS[quality]; store("quality", quality);
+    send({ type: "quality", level: quality }); toast(`Picture: ${LABELS[quality]}`);
+  };
+  $("stopBtn").onclick = () => { send({ type: "stop" }); haptic("heavy"); };
+
+  // Full screen (Telegram 8.0+): turn the phone sideways for a big laptop screen.
+  if (tg && tg.requestFullscreen && tg.isVersionAtLeast && tg.isVersionAtLeast("8.0")) {
+    const full = $("fullBtn");
+    full.hidden = false;
+    full.onclick = () => {
+      try { tg.isFullscreen ? tg.exitFullscreen() : tg.requestFullscreen(); } catch (e) { toast("Full screen isn't available here."); }
+    };
+    tg.onEvent("fullscreenChanged", () => { full.textContent = tg.isFullscreen ? "⤡" : "⛶"; });
+    tg.onEvent("fullscreenFailed", () => toast("Full screen isn't available here."));
+  }
+
+  // ------------------------------------------------------------ zoom & pan
+  let scale = 1, tx = 0, ty = 0;
+  function applyTransform() {
+    stage.style.transform = `translate(${tx}px, ${ty}px) scale(${scale})`;
+    $("zoomReset").classList.toggle("on", scale > 1.01);
+  }
+  $("zoomReset").onclick = () => { scale = 1; tx = ty = 0; applyTransform(); };
+
+  // Point on the phone -> 0..1 position inside the laptop picture (null if outside it).
+  function toNormalized(clientX, clientY) {
+    const r = img.getBoundingClientRect();
+    if (!r.width || !r.height) return null;
+    const x = (clientX - r.left) / r.width, y = (clientY - r.top) / r.height;
+    return x < 0 || x > 1 || y < 0 || y > 1 ? null : { x, y };
+  }
+  function ripple(clientX, clientY, right) {
+    const v = viewport.getBoundingClientRect(), d = document.createElement("div");
+    d.className = "ripple" + (right ? " right" : "");
+    d.style.left = clientX - v.left + "px"; d.style.top = clientY - v.top + "px";
+    viewport.appendChild(d); setTimeout(() => d.remove(), 500);
+  }
+
+  // --------------------------------------------------------------- gestures
+  // 1 finger: tap = click, hold = right-click, drag = scroll the laptop.
+  // 2 fingers: pinch / move = zoom and pan the picture (nothing is sent).
+  const pointers = new Map();
+  let gesture = null;          // {mode, startX, startY, lastY, t, longTimer, scrollAcc}
+  let pinch = null;
+  const SCROLL_STEP_PX = 36, MOVE_SLOP = 10, LONG_PRESS_MS = 500;
+
+  viewport.addEventListener("pointerdown", (e) => {
+    if (e.target.closest("button")) return;
+    viewport.setPointerCapture(e.pointerId);
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pointers.size === 1) {
+      gesture = { mode: "pending", startX: e.clientX, startY: e.clientY, lastY: e.clientY, t: Date.now(), scrollAcc: 0 };
+      gesture.longTimer = setTimeout(() => {
+        if (gesture && gesture.mode === "pending") {
+          gesture.mode = "done";
+          const p = toNormalized(gesture.startX, gesture.startY);
+          if (p) { send({ type: "right", x: p.x, y: p.y }); ripple(gesture.startX, gesture.startY, true); haptic("medium"); }
+        }
+      }, LONG_PRESS_MS);
+    } else if (pointers.size === 2) {
+      if (gesture) { clearTimeout(gesture.longTimer); gesture.mode = "done"; }
+      const [a, b] = [...pointers.values()];
+      pinch = { dist: Math.hypot(a.x - b.x, a.y - b.y), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2, scale, tx, ty };
+    }
+  });
+
+  viewport.addEventListener("pointermove", (e) => {
+    if (!pointers.has(e.pointerId)) return;
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pinch && pointers.size >= 2) {
+      const [a, b] = [...pointers.values()];
+      const v = viewport.getBoundingClientRect();
+      const dist = Math.hypot(a.x - b.x, a.y - b.y), mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+      const newScale = Math.min(5, Math.max(1, pinch.scale * dist / pinch.dist));
+      // keep the point under the fingers' midpoint fixed while zooming
+      const ox = pinch.mx - v.left, oy = pinch.my - v.top;
+      tx = ox - (ox - pinch.tx) * (newScale / pinch.scale) + (mx - pinch.mx);
+      ty = oy - (oy - pinch.ty) * (newScale / pinch.scale) + (my - pinch.my);
+      scale = newScale;
+      if (scale <= 1.01) { scale = 1; tx = ty = 0; }
+      applyTransform();
+      return;
+    }
+    if (!gesture || gesture.mode === "done") return;
+    const moved = Math.hypot(e.clientX - gesture.startX, e.clientY - gesture.startY);
+    if (gesture.mode === "pending" && moved > MOVE_SLOP) { gesture.mode = "scroll"; clearTimeout(gesture.longTimer); }
+    if (gesture.mode === "scroll") {
+      gesture.scrollAcc += e.clientY - gesture.lastY;
+      gesture.lastY = e.clientY;
+      const steps = Math.trunc(gesture.scrollAcc / SCROLL_STEP_PX);
+      if (steps !== 0) {
+        gesture.scrollAcc -= steps * SCROLL_STEP_PX;
+        const p = toNormalized(gesture.startX, gesture.startY) || { x: 0.5, y: 0.5 };
+        // finger moves down -> content follows -> scroll up (like a touch screen)
+        send({ type: "scroll", x: p.x, y: p.y, amount: steps * 2 });
+      }
+    }
+  });
+
+  function endPointer(e) {
+    if (!pointers.has(e.pointerId)) return;
+    pointers.delete(e.pointerId);
+    if (pointers.size < 2) pinch = null;
+    if (pointers.size > 0 || !gesture) return;
+    clearTimeout(gesture.longTimer);
+    if (gesture.mode === "pending" && Date.now() - gesture.t < LONG_PRESS_MS) {
+      const p = toNormalized(gesture.startX, gesture.startY);
+      if (p) { send({ type: "tap", x: p.x, y: p.y }); ripple(gesture.startX, gesture.startY); haptic("light"); }
+    }
+    gesture = null;
+  }
+  viewport.addEventListener("pointerup", endPointer);
+  viewport.addEventListener("pointercancel", (e) => { if (gesture) gesture.mode = "done"; endPointer(e); });
+  viewport.addEventListener("contextmenu", (e) => e.preventDefault());
+  // Desktop Telegram: mouse wheel scrolls the laptop.
+  viewport.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    const p = toNormalized(e.clientX, e.clientY) || { x: 0.5, y: 0.5 };
+    send({ type: "scroll", x: p.x, y: p.y, amount: e.deltaY > 0 ? -3 : 3 });
+  }, { passive: false });
+
+  // ------------------------------------------------------------------- keys
+  // "mod" = Cmd on a Mac, Ctrl elsewhere; "close-window" = Cmd+W / Alt+F4. The laptop decides.
+  const KEYS = [
+    ["Esc", ["esc"]], ["Tab", ["tab"]], ["⌫", ["backspace"]], ["⏎", ["enter"]],
+    ["←", ["left"]], ["↑", ["up"]], ["↓", ["down"]], ["→", ["right"]],
+    ["Copy", ["mod", "c"]], ["Paste", ["mod", "v"]], ["Undo", ["mod", "z"]], ["Select all", ["mod", "a"]],
+    ["Switch app", ["switch-app"]], ["Close", ["close-window"]], ["New tab", ["mod", "t"]], ["Start", ["win"]],
+    ["Vol −", ["volumedown"]], ["Vol +", ["volumeup"]], ["⏯", ["playpause"]],
+  ];
+  // Hold these to repeat, like a real keyboard. Swiping the bar sideways never presses anything.
+  const REPEATING = new Set(["⌫", "←", "↑", "↓", "→"]);
+  const REPEAT_DELAY_MS = 400, REPEAT_EVERY_MS = 70;
+  const bar = $("keys");
+  for (const [label, keys] of KEYS) {
+    const b = document.createElement("button");
+    b.className = "key"; b.textContent = label;
+    const press = () => send({ type: "keys", keys });
+    if (!REPEATING.has(label)) {
+      b.onclick = () => { press(); haptic("light"); };
+    } else {
+      let startX = 0, repeated = false, delay = null, every = null, active = false;
+      const stop = () => { active = false; clearTimeout(delay); clearInterval(every); };
+      b.addEventListener("pointerdown", (e) => {
+        active = true; repeated = false; startX = e.clientX;
+        delay = setTimeout(() => { repeated = true; press(); haptic("light"); every = setInterval(press, REPEAT_EVERY_MS); }, REPEAT_DELAY_MS);
+      });
+      b.addEventListener("pointermove", (e) => { if (active && Math.abs(e.clientX - startX) > 10) stop(); });  // it's a swipe
+      b.addEventListener("pointerup", () => { if (active && !repeated) { press(); haptic("light"); } stop(); });
+      b.addEventListener("pointercancel", stop);
+      b.addEventListener("pointerleave", stop);
+      b.addEventListener("contextmenu", (e) => e.preventDefault());
+    }
+    bar.appendChild(b);
+  }
+
+  // ------------------------------------------------------- typing modes
+  // ⌨️ Type: send the text when you press Type/Enter.
+  // ⚡ Live: every letter you type or delete happens on the laptop straight away.
+  // 🤖 AI:   the text is a task for the AI ("open YouTube and play lofi").
+  const MODES = {
+    type: { icon: "⌨️", button: "Type", placeholder: "Type on laptop…" },
+    live: { icon: "⚡", button: "⏎", placeholder: "Live typing: keys go straight to the laptop" },
+    ai: { icon: "🤖", button: "Ask", placeholder: "Ask the AI, e.g. open YouTube and play lofi" },
+  };
+  const ORDER = ["type", "live", "ai"];
+  const box = $("typeBox");
+  let mode = ORDER.includes(store("mode")) ? store("mode") : "type";
+  let mirrored = [];   // what live typing has already sent (as characters)
+  function setMode(next, announce) {
+    mode = next; store("mode", mode); box.value = ""; mirrored = [];
+    $("modeBtn").textContent = MODES[mode].icon; $("sendBtn").textContent = MODES[mode].button;
+    box.placeholder = MODES[mode].placeholder;
+    if (announce) toast({ type: "⌨️ Type mode", live: "⚡ Live typing", ai: "🤖 Ask the AI" }[mode]);
+  }
+  $("modeBtn").onclick = () => { setMode(ORDER[(ORDER.indexOf(mode) + 1) % ORDER.length], true); haptic("light"); };
+  setMode(mode, false);
+
+  box.addEventListener("input", () => {
+    if (mode !== "live") return;
+    const now = Array.from(box.value);  // characters, so emoji count as one
+    let same = 0;
+    while (same < now.length && same < mirrored.length && now[same] === mirrored[same]) same++;
+    const backspace = mirrored.length - same, text = now.slice(same).join("");
+    if (backspace || text) send({ type: "edit", backspace, text });
+    mirrored = now;
+  });
+
+  function submit() {
+    if (mode === "live") {           // Enter: press Enter on the laptop and start a fresh line
+      send({ type: "keys", keys: ["enter"] }); box.value = ""; mirrored = []; haptic("light"); return;
+    }
+    const text = box.value.trim() ? box.value : "";
+    if (!text) return;
+    if (mode === "ai") { send({ type: "ask", text: text.trim() }); toast("🤖 Sent to the AI"); }
+    else send({ type: "text", text });
+    box.value = ""; haptic("light");
+  }
+  $("sendBtn").onclick = submit;
+  box.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); submit(); } });
+
+  setTimeout(() => { $("hint").style.opacity = "0"; }, 6000);
+  connect();
+})();
+</script>
+</body>
+</html>
